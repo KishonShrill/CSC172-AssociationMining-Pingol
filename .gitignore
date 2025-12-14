@@ -3,6 +3,8 @@
 
 ### Custom ###
 assets/
+results/association_rules.csv
+data/processed_baskets.pkl
 
 ### Python ###
 # Byte-compiled / optimized / DLL files

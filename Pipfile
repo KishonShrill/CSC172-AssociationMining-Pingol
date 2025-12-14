@@ -4,8 +4,13 @@ verify_ssl = true
 name = "pypi"
 
 [packages]
-pyarrow = "*"
 pandas = "*"
+fastparquet = "*"
+matplotlib = "*"
+mlxtend = "*"
+pyarrow = "*"
+seaborn = "*"
+networkx = "*"
 
 [dev-packages]
 
