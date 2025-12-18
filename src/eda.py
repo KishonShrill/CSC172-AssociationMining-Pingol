@@ -2,61 +2,119 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 import os
+import glob
+import gc
+from collections import Counter
 
 # --- SETUP ---
-script_dir = os.path.dirname(os.path.abspath(__file__))
-project_root = os.path.dirname(script_dir)
+DATA_DIR = os.path.join('data')
+RESULTS_DIR = os.path.join('results')
+os.makedirs(RESULTS_DIR, exist_ok=True)
 
-INPUT_FILE = os.path.join(project_root, 'data', 'processed_baskets.pkl')
-FIGURES_DIR = os.path.join(project_root, 'results')
-os.makedirs(FIGURES_DIR, exist_ok=True)
+# Find all yearly files
+files = sorted(glob.glob(os.path.join(DATA_DIR, 'processed_baskets_*.pkl')))
 
-print("Loading processed data...")
-df = pd.read_pickle(INPUT_FILE)
+if not files:
+    print("❌ No data files found! Run main.py first.")
+    exit()
 
-# --- STATS CHECK ---
-print(f"Total Transactions: {len(df):,}")
-num_suppliers = df['clean_supplier'].nunique()
-num_agencies = df['clean_org'].nunique()
+print(f"Found {len(files)} datasets: {[os.path.basename(f) for f in files]}")
 
-print(f"Unique Suppliers: {num_suppliers:,}")
-print(f"Unique Agencies: {num_agencies:,}")
+# --- GLOBAL ACCUMULATORS ---
+global_supplier_counts = Counter()
+global_agency_counts = Counter()
+global_amount_counts = Counter()
+total_transactions_global = 0
 
-# Check "Sparsity": How many suppliers only appear ONCE?
-supplier_counts = df['clean_supplier'].value_counts()
-one_hit_wonders = supplier_counts[supplier_counts == 1].count()
-print(f"Suppliers with only 1 contract: {one_hit_wonders:,} ({one_hit_wonders/num_suppliers:.1%} of total)")
+# --- HELPER: PLOTTING FUNCTION ---
+def plot_charts(agency_counts, supplier_counts, amount_counts, year, output_folder):
+    """Generates and saves 3 charts for a specific year (or global)."""
+    
+    # 1. TOP AGENCIES
+    plt.figure(figsize=(10, 6))
+    top_agencies = pd.DataFrame(agency_counts.most_common(15), columns=['Agency', 'Count'])
+    sns.barplot(data=top_agencies, y='Agency', x='Count', palette='viridis')
+    plt.title(f'Top 15 Agencies ({year})')
+    plt.xlabel('Number of Contracts')
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_folder, f'top_agencies_{year}.png'))
+    plt.close() # Close to save RAM
 
-# --- VISUALIZATION 1: TOP 15 AGENCIES (Who is spending?) ---
-plt.figure(figsize=(10, 6))
-top_agencies = df['clean_org'].value_counts().head(15)
-sns.barplot(y=top_agencies.index, x=top_agencies.values, palette='viridis')
-plt.title('Top 15 Agencies by Number of Contracts (2023-Present)')
-plt.xlabel('Number of Contracts')
-plt.tight_layout()
-plt.savefig(os.path.join(FIGURES_DIR, 'top_agencies.png'))
-plt.show()
+    # 2. TOP SUPPLIERS
+    plt.figure(figsize=(10, 6))
+    top_suppliers = pd.DataFrame(supplier_counts.most_common(15), columns=['Supplier', 'Count'])
+    sns.barplot(data=top_suppliers, y='Supplier', x='Count', palette='magma')
+    plt.title(f'Top 15 Suppliers ({year})')
+    plt.xlabel('Number of Contracts')
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_folder, f'top_suppliers_{year}.png'))
+    plt.close()
 
-# --- VISUALIZATION 2: TOP 15 SUPPLIERS (Who is winning?) ---
-plt.figure(figsize=(10, 6))
-top_suppliers = df['clean_supplier'].value_counts().head(15)
-sns.barplot(y=top_suppliers.index, x=top_suppliers.values, palette='magma')
-plt.title('Top 15 Suppliers by Number of Contracts')
-plt.xlabel('Number of Contracts')
-plt.tight_layout()
-plt.savefig(os.path.join(FIGURES_DIR, 'top_suppliers.png'))
-plt.show()
+    # 3. AMOUNT DISTRIBUTION
+    plt.figure(figsize=(8, 5))
+    order = ['Amt: Micro (<50k)', 'Amt: Small (50k-1M)', 'Amt: Medium (1M-10M)', 'Amt: Large (10M-50M)', 'Amt: Mega (>50M)']
+    amt_df = pd.DataFrame.from_dict(amount_counts, orient='index', columns=['Count']).reset_index()
+    amt_df.columns = ['Category', 'Count']
+    sns.barplot(data=amt_df, y='Category', x='Count', order=order, palette='coolwarm')
+    plt.title(f'Contract Amount Distribution ({year})')
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_folder, f'amount_distribution_{year}.png'))
+    plt.close()
 
-# --- VISUALIZATION 3: CONTRACT AMOUNT DISTRIBUTION ---
-# We use the categorical bin to see the breakdown
-plt.figure(figsize=(8, 5))
-amount_counts = df['amount_category'].value_counts()
-# Sort by order of magnitude for better reading
-order = ['Amt: Micro (<50k)', 'Amt: Small (50k-1M)', 'Amt: Medium (1M-10M)', 'Amt: Large (10M-50M)', 'Amt: Mega (>50M)']
-sns.countplot(y=df['amount_category'], order=order, palette='coolwarm')
-plt.title('Distribution of Contract Amounts')
-plt.tight_layout()
-plt.savefig(os.path.join(FIGURES_DIR, 'amount_distribution.png'))
-plt.show()
+# --- MAIN LOOP ---
+for file_path in files:
+    year = os.path.basename(file_path).split('_')[-1].replace('.pkl', '')
+    print(f"\n📊 Processing Year: {year}...")
+    
+    # Create a subfolder for this year to keep things organized
+    year_dir = os.path.join(RESULTS_DIR, year)
+    os.makedirs(year_dir, exist_ok=True)
+    
+    try:
+        df = pd.read_pickle(file_path)
+        total_transactions_global += len(df)
+        
+        # Extract lists
+        baskets = df['basket'].tolist()
+        
+        # Local (Yearly) Counters
+        local_agency = Counter([b[0].replace("Org: ", "") for b in baskets])
+        local_amount = Counter([b[3] for b in baskets])
+        local_supplier = Counter([b[4].replace("Supplier: ", "") for b in baskets])
+        
+        # 1. Update Global Counters
+        global_agency_counts.update(local_agency)
+        global_amount_counts.update(local_amount)
+        global_supplier_counts.update(local_supplier)
+        
+        # 2. Generate Yearly Stats
+        print(f"   - Transactions: {len(df):,}")
+        print(f"   - Unique Suppliers: {len(local_supplier):,}")
+        
+        # 3. Generate Yearly Charts
+        plot_charts(local_agency, local_supplier, local_amount, year, year_dir)
+        print(f"   ✅ Charts saved to results/{year}/")
+        
+        del df, baskets, local_agency, local_amount, local_supplier
+        gc.collect()
+        
+    except Exception as e:
+        print(f"⚠️ Error reading {file_path}: {e}")
 
-print("\nEDA Completed. Charts saved to 'results/' folder.")
+# --- GLOBAL SUMMARY ---
+print(f"\n🌍 Generating GLOBAL Summary (All Years)...")
+global_dir = os.path.join(RESULTS_DIR, 'global')
+os.makedirs(global_dir, exist_ok=True)
+
+# Generate Global Charts
+plot_charts(global_agency_counts, global_supplier_counts, global_amount_counts, "All-Time", global_dir)
+
+# Global Stats Printout
+num_suppliers = len(global_supplier_counts)
+one_hit_wonders = sum(1 for count in global_supplier_counts.values() if count == 1)
+
+print(f"--- FINAL STATS ---")
+print(f"Total Transactions: {total_transactions_global:,}")
+print(f"Total Unique Suppliers: {num_suppliers:,}")
+print(f"One-Hit Wonders: {one_hit_wonders:,} ({one_hit_wonders/num_suppliers:.1%})")
+print(f"✅ Global charts saved to results/global/")

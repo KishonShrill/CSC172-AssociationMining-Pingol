@@ -1,93 +1,132 @@
+import warnings
+# Silence the annoying Jupyter warning
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
 import pandas as pd
-import matplotlib.pyplot as plt
 import seaborn as sns
-import networkx as nx
+import matplotlib.pyplot as plt
 import os
 import re
 
 # --- SETUP ---
-script_dir = os.path.dirname(os.path.abspath(__file__))
-project_root = os.path.dirname(script_dir)
-INPUT_FILE = os.path.join(project_root, 'results', 'association_rules.csv')
-OUTPUT_SCATTER = os.path.join(project_root, 'results', 'rules_scatter.png')
-OUTPUT_NETWORK = os.path.join(project_root, 'results', 'rules_network.png')
+RESULTS_DIR = os.path.join('results')
+INPUT_FILE = os.path.join(RESULTS_DIR, 'all_years_rules_apriori.pkl')
+OUTPUT_BAR = os.path.join(RESULTS_DIR, 'top_10_red_flags.png')
+OUTPUT_HEATMAP = os.path.join(RESULTS_DIR, 'corruption_timeline_heatmap.png')
 
-# Load Rules
-print("Loading rules...")
-try:
-    df = pd.read_csv(INPUT_FILE)
-except FileNotFoundError:
-    print("Error: Rules file not found. Run mining_safe.py first.")
+# --- CONFIGURATION ---
+sns.set_theme(style="whitegrid") # Clean style
+
+print("--- STARTING VISUALIZATION ANALYSIS ---")
+
+# 1. LOAD DATA
+if not os.path.exists(INPUT_FILE):
+    print(f"❌ Error: {INPUT_FILE} not found.")
+    print("👉 You must run 'src/mining_yearly.py' first to generate the rules.")
     exit()
 
-# --- PLOT 1: SCATTER PLOT (Support vs Confidence) ---
-print("Generating Scatter Plot...")
-plt.figure(figsize=(10, 6))
-sns.scatterplot(
-    data=df, 
-    x='support', 
-    y='confidence', 
-    hue='lift', 
-    palette='viridis', 
-    size='lift', 
-    sizes=(20, 200),
-    alpha=0.7
-)
-plt.title('Association Rules: Support vs Confidence (Color = Lift)')
-plt.xlabel('Support (Frequency)')
-plt.ylabel('Confidence (Reliability)')
-plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left', title='Lift')
-plt.grid(True, alpha=0.3)
-plt.tight_layout()
-plt.savefig(OUTPUT_SCATTER)
-print(f"Saved: {OUTPUT_SCATTER}")
+df = pd.read_pickle(INPUT_FILE)
+print(f"Loaded {len(df):,} rules from {df['year'].min()} to {df['year'].max()}.")
 
-# --- PLOT 2: NETWORK GRAPH (Top 10 Suspicious Rules) ---
-print("Generating Network Graph...")
-
-# Helper to clean up names for the chart
-def clean_label(s):
-    # Extract text inside frozenset({...}) and remove prefixes for cleaner view
-    items = re.findall(r"'(.*?)'", s)
-    cleaned_items = []
-    for item in items:
-        # Remove "Org:", "Loc:", "Supplier:" prefixes to save space
-        item = re.sub(r'^(Org|Loc|Supplier|Cat|Amt): ', '', item)
-        # Shorten long names
-        item = item.replace('DEPARTMENT OF HEALTH', 'DOH')
-        item = item.replace('TREATMENT AND REHABILITATION CENTER', 'REHAB')
-        item = item.replace('MUNICIPALITY OF ', '')
-        cleaned_items.append(item)
-    return "\n+\n".join(cleaned_items)
-
-# Filter for the "Juicy" rules (High Lift)
-top_rules = df.sort_values(by='lift', ascending=False).head(10)
-
-G = nx.DiGraph()
-
-for i, row in top_rules.iterrows():
-    ant = clean_label(row['antecedents'])
-    con = clean_label(row['consequents'])
-    lift = row['lift']
+# 2. CLEAN LABELS (Make them readable)
+# 2. BETTER LABEL CREATION
+def make_readable_label(row):
+    # Get all conditions (not just the first one)
+    antecedents = list(row['antecedents'])
     
-    # Add to graph
-    G.add_edge(ant, con, weight=lift, label=f"Lift: {lift:.0f}")
+    # Helper to sort and clean the items
+    # Priority: Org (0), Loc (1), Amt (2), Cat (3)
+    def clean_item(item):
+        s = str(item)
+        if s.startswith("Org:"): 
+            return (0, s.replace("Org: ", "🏛️ ")) # Institution Icon
+        if s.startswith("Loc:"): 
+            return (1, s.replace("Loc: ", "📍 ")) # Location Icon
+        if s.startswith("Amt:"): 
+            return (2, s.replace("Amt: ", "💰 ")) # Money Icon
+        if s.startswith("Cat:"): 
+            return (3, s.replace("Cat: ", "📦 ")) # Package Icon
+        return (4, s) # Fallback
 
-plt.figure(figsize=(12, 8))
-pos = nx.spring_layout(G, k=0.5, seed=42) # Seed for consistent layout
+    # Sort so the label is always consistent (Org first, etc.)
+    antecedents.sort(key=lambda x: clean_item(x)[0])
+    
+    # Join them with a "+" or newlines
+    # We use a short cleaned string for each
+    ant_parts = [clean_item(x)[1] for x in antecedents]
+    ant_label = "\n".join(ant_parts) 
 
-# Draw Nodes
-nx.draw_networkx_nodes(G, pos, node_size=2000, node_color='lightblue', edgecolors='black')
-# Draw Edges
-nx.draw_networkx_edges(G, pos, width=2, alpha=0.6, edge_color='gray', arrowsize=20)
-# Draw Labels
-nx.draw_networkx_labels(G, pos, font_size=8, font_family='sans-serif')
-# Draw Edge Labels (Lift Values)
-edge_labels = nx.get_edge_attributes(G, 'label')
-nx.draw_networkx_edge_labels(G, pos, edge_labels=edge_labels, font_size=8)
+    # Clean Consequent (Supplier)
+    con = list(row['consequents'])[0]
+    con = str(con).replace("Supplier: ", "👤 ") # Person Icon
+    con = con.replace("INCORPORATED", "").replace("CORPORATION", "").replace("INC.", "").replace("CORP.", "")
+    
+    return f"{ant_label}\n⬇\n{con.strip()}"
 
-plt.title('Top 10 "Red Flag" Association Rules (Network Graph)')
-plt.axis('off') # Hide axis
+df['rule_name'] = df.apply(make_readable_label, axis=1)
+
+# --- CHART 1: THE "HALL OF SHAME" (Detailed Version) ---
+print("\nGenerating Top 10 Red Flags Chart...")
+
+# Deduplicate by name first to avoid showing same rule twice
+top_10_unique = df.sort_values(by='lift', ascending=False).drop_duplicates(subset='rule_name').head(10)
+
+# Increase figure height because labels are now tall
+plt.figure(figsize=(14, 12)) 
+
+barplot = sns.barplot(
+    data=top_10_unique,
+    y='rule_name',
+    x='lift',
+    palette='Reds_r'
+)
+
+# Add Lift scores at the end of bars
+for i, v in enumerate(top_10_unique['lift']):
+    barplot.text(v + 0.5, i, f"{v:.1f}", va='center', fontweight='bold', color='black')
+
+plt.title('Top 10 "Red Flag" Patterns (Full Context)', fontsize=16, fontweight='bold')
+plt.xlabel('Lift Score (Strength of Favoritism)', fontsize=12)
+plt.ylabel('Detected Pattern (Conditions → Winner)', fontsize=12)
+
+# Adjust layout to make sure tall labels fit
+plt.yticks(fontsize=10) # Smaller font for complex labels
 plt.tight_layout()
-plt.savefig(OUTPUT_NETWORK)
-print(f"Saved: {OUTPUT_NETWORK}")
+
+plt.savefig(OUTPUT_BAR, dpi=300)
+print(f"✅ Saved: {OUTPUT_BAR}")
+
+
+# --- CHART 2: THE TIMELINE HEATMAP ---
+print("\nGenerating Timeline Heatmap...")
+
+# We want to visualize the Top 20 rules to see their consistency over years
+top_20_names = df.sort_values(by='lift', ascending=False).drop_duplicates(subset='rule_name').head(20)['rule_name']
+df_filtered = df[df['rule_name'].isin(top_20_names)]
+
+# Pivot: Rows=Rule, Cols=Year, Values=Lift
+heatmap_data = df_filtered.pivot_table(index='rule_name', columns='year', values='lift', aggfunc='max')
+
+# Sort heatmap rows by average lift so the worst offenders are at the top
+heatmap_data['mean'] = heatmap_data.mean(axis=1)
+heatmap_data = heatmap_data.sort_values('mean', ascending=False).drop('mean', axis=1)
+
+plt.figure(figsize=(18, 22))
+sns.heatmap(
+    heatmap_data, 
+    cmap='OrRd',       # Orange to Red color scale
+    annot=True,        # Show the Lift numbers
+    fmt=".0f",         # No decimals to save space
+    linewidths=0.5,    # Grid lines
+    linecolor='gray',
+    cbar_kws={'label': 'Lift Score'}
+)
+
+plt.title('Timeline of Corruption Risk (When were they active?)', fontsize=16, fontweight='bold')
+plt.ylabel('Agency → Supplier Pattern', fontsize=12)
+plt.xlabel('Fiscal Year', fontsize=12)
+plt.tight_layout()
+plt.savefig(OUTPUT_HEATMAP, dpi=300)
+print(f"✅ Saved: {OUTPUT_HEATMAP}")
+
+print("\nAnalysis Complete. Check the 'results/' folder for images.")

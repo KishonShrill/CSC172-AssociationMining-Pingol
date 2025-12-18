@@ -11,7 +11,7 @@ print(f"System RAM Detected: {total_ram_gb:.2f} GB")
 
 # --- CONFIGURATION ---
 INPUT_FILE = os.path.join('assets', 'philgeps.parquet')
-OUTPUT_FILE = os.path.join('data', 'processed_baskets.pkl') # We use pickle for faster loading later
+DATA_DIR = os.path.join('data') # We use pickle for faster loading later
 
 # STRICT DATE FILTERS
 TARGET_YEAR_START = 2020
