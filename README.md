@@ -1,6 +1,6 @@
 # Red Flag Analysis: Mining Procurement Patterns in Philippine Government Contracts
-**CSC172 Data Mining and Analysis Final Project** 
-*Mindanao State University - Iligan Institute of Technology* 
+**CSC172 Data Mining and Analysis Final Project** <br />
+*Mindanao State University - Iligan Institute of Technology*<br />
 **Student:** [Chriscent Louis June M. Pingol], [2022-0362]  
 **Semester:** [AY 2025-2026 Sem 1]  
 
@@ -180,7 +180,7 @@ The project successfully demonstrated that Association Analysis is a viable fore
 ---
 
 ## 7. Video Presentation
-[![To be added](demo/CSC172_Final_Presentation_Thumbnail.png)](demo/CSC172_Final_Presentation.mp4)  
+[![Video Presentation](src/demo_video.png)](https://youtu.be/g6deuh5_9Do)  
 *Click above to watch the 5-minute explanation of the findings.*
 
 ---
